@@ -1934,6 +1934,7 @@ h3 {
 
 .queue-link:active { opacity: 0.7; }
 
+.queue-card[data-status="needs_review"],
 .queue-card[data-status="analyzing"] {
   border-left: 4px solid var(--gold);
 }
@@ -2025,3 +2026,5 @@ h3 {
   h1 { font-size: 24px; }
   .file-actions { grid-template-columns: 1fr; }
 }
+
+.field-help.is-error { color: var(--coral); }

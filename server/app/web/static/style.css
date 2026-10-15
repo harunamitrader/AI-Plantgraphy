@@ -1998,3 +1998,5 @@ h3 {
   h1 { font-size: 24px; }
   .file-actions { grid-template-columns: 1fr; }
 }
+
+.field-help.is-error { color: var(--coral); }

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ai-plantgraphy-pages-v18';
+const CACHE_NAME = 'ai-plantgraphy-pages-v19';
 const CORE_ASSET_PATHS = [
   '',
   'index.html',
@@ -10,11 +10,12 @@ const CORE_ASSET_PATHS = [
   'pending-local.html',
   'review.html',
   'settings.html',
-  'static/style.css?v=pages-v17',
-  'static/app.js?v=pages-v17',
-  'static/offline-drafts.js?v=pages-v17',
-  'static/view-cache.js?v=pages-v17',
-  'manifest.webmanifest?v=pages-v17',
+  'static/style.css?v=pages-v19',
+  'static/app.js?v=pages-v19',
+  'static/offline-drafts.js?v=pages-v19',
+  'static/view-cache.js?v=pages-v19',
+  'static/upload-session.js?v=pages-v19',
+  'manifest.webmanifest?v=pages-v19',
   'static/brand/ai-plantgraphy-icon.png',
   'static/brand/ai-plantgraphy-header.jpg',
   'static/icons/icon-192.png',
@@ -52,7 +53,7 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key)))
+      Promise.all(keys.filter((key) => key !== CACHE_NAME && key.startsWith('ai-plantgraphy-pages-')).map((key) => caches.delete(key)))
     ).then(() => self.clients.claim())
   );
 });

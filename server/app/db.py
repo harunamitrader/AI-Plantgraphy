@@ -252,6 +252,12 @@ def backfill_plant_profiles(conn: sqlite3.Connection) -> None:
         care = truncate_text(clean_text(plant["care_notes"]) or clean_text(result.get("care_notes")), 120)
         if not (basic or visual or care):
             continue
+        if (
+            (basic if basic is not None else plant["basic_profile_text"]) == plant["basic_profile_text"]
+            and (visual if visual is not None else plant["visual_appeal_text"]) == plant["visual_appeal_text"]
+            and (care if care is not None else plant["care_notes"]) == plant["care_notes"]
+        ):
+            continue
         conn.execute(
             """
             UPDATE plants
@@ -885,7 +891,8 @@ def apply_manual_correction(
     scientific_name: str | None,
     note: str | None,
     location_label: str | None,
-) -> str:
+    confirm_identity: bool = False,
+) -> str | None:
     observation = get_observation(observation_id)
     if observation is None:
         raise ValueError(f"Observation not found: {observation_id}")
@@ -900,6 +907,24 @@ def apply_manual_correction(
         except json.JSONDecodeError:
             raw_result = {}
 
+    old_name = clean_text(raw_result.get("common_name_ja"))
+    if not old_name and old_plant_id:
+        plant = get_plant(old_plant_id)
+        old_name = clean_text(plant["display_name"]) if plant else None
+    old_name = old_name or "解析待ち"
+    if (
+        not confirm_identity
+        and clean_text(common_name_ja) == old_name
+        and clean_text(scientific_name) == clean_text(raw_result.get("scientific_name"))
+    ):
+        with connect() as conn:
+            conn.execute(
+                "UPDATE observations SET note=?, location_label=?, updated_at=? WHERE id=?",
+                (clean_text(note), clean_text(location_label), now_iso(), observation_id),
+            )
+        return old_plant_id
+
+    raw_result.setdefault("ai_confidence", raw_result.get("confidence"))
     raw_result["common_name_ja"] = clean_text(common_name_ja)
     raw_result["scientific_name"] = clean_text(scientific_name)
     raw_result["confidence"] = 1.0
@@ -1020,7 +1045,13 @@ def list_plants() -> list[sqlite3.Row]:
     with connect() as conn:
         return conn.execute(
             """
-            SELECT * FROM plants
+            SELECT plants.*,
+                (SELECT GROUP_CONCAT(raw_result_json, char(30)) FROM observations
+                 WHERE plant_id = plants.id) AS observation_search_text,
+                CASE WHEN EXISTS (SELECT 1 FROM observations WHERE plant_id = plants.id)
+                     AND NOT EXISTS (SELECT 1 FROM observations WHERE plant_id = plants.id AND status = 'analyzed')
+                     THEN 1 ELSE 0 END AS identity_needs_review
+            FROM plants
             ORDER BY COALESCE(last_observed_at, created_at) DESC
             """
         ).fetchall()
@@ -1079,6 +1110,11 @@ def list_recent_observations(limit: int = 20) -> list[sqlite3.Row]:
             """,
             (limit,),
         ).fetchall()
+
+
+def count_observations() -> int:
+    with connect() as conn:
+        return conn.execute("SELECT COUNT(*) FROM observations").fetchone()[0]
 
 
 def list_observations() -> list[sqlite3.Row]:

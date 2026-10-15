@@ -8,7 +8,7 @@
     <link rel="manifest" href="/static/manifest.webmanifest">
     <link rel="icon" href="/static/icons/icon-192.png">
     <link rel="apple-touch-icon" href="/static/icons/icon-192.png">
-    <link rel="stylesheet" href="/static/style.css?v=20260624-fieldjournal-2">
+    <link rel="stylesheet" href="/static/style.css?v=legacy-fixes-20261015">
   </head>
   <body class="pc-admin">
     {% set current_path = request.url.path %}
@@ -37,8 +37,9 @@
     <main class="page">
       {% block content %}{% endblock %}
     </main>
-    <script src="/static/offline-drafts.js" defer></script>
-    <script src="/static/app.js" defer></script>
+    <script src="/static/offline-drafts.js?v=legacy-fixes-20261015" defer></script>
+    <script src="/static/app.js?v=legacy-fixes-20261015" defer></script>
+    <script src="/static/upload-session.js?v=legacy-fixes-20261015" defer></script>
     {% block scripts %}{% endblock %}
   </body>
 </html>

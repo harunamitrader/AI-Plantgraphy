@@ -52,8 +52,8 @@
               <img src="{{ plant.representative_image_url }}" alt="{{ plant.display_name }}">
             {% endif %}
             <div>
-              <span class="status-pill {% if plant.profile_generation_progress.phase == 'analysis_failed' %}danger{% else %}accent{% endif %}">
-                {% if plant.profile_generation_progress.phase in ['queued', 'analyzing', 'analysis_failed'] %}
+              <span class="status-pill {% if plant.profile_generation_progress.phase == 'failed' %}danger{% else %}accent{% endif %}">
+                {% if plant.profile_generation_progress.phase in ['queued', 'analyzing', 'failed'] %}
                   {{ plant.profile_generation_progress.label }}
                 {% else %}
                   図鑑
@@ -64,7 +64,7 @@
               <small>
                 {% if plant.profile_generation_progress.phase in ['queued', 'analyzing'] %}
                   経過 {{ plant.profile_generation_progress.elapsed_seconds if plant.profile_generation_progress.elapsed_seconds is not none else 0 }}秒
-                {% elif plant.profile_generation_progress.phase == 'analysis_failed' %}
+                {% elif plant.profile_generation_progress.phase == 'failed' %}
                   {{ plant.profile_generation_progress.error_message or "図鑑生成に失敗しました。" }}
                 {% else %}
                   図鑑
@@ -80,7 +80,7 @@
     {% endif %}
   </section>
 
-  {% if observations %}
+  {% if observations or plants %}
     <script>
       const reviewSearch = document.getElementById('reviewSearch');
       const reviewCards = Array.from(document.querySelectorAll('.record-card'));

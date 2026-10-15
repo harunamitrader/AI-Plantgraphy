@@ -78,6 +78,15 @@ def health() -> dict:
     return {"status": "ok"}
 
 
+@app.get("/service-worker.js")
+def service_worker() -> FileResponse:
+    return FileResponse(
+        Path(__file__).parent / "web" / "static" / "service-worker.js",
+        media_type="application/javascript",
+        headers={"Cache-Control": "no-cache", "Service-Worker-Allowed": "/"},
+    )
+
+
 @app.get("/api/bootstrap")
 def bootstrap() -> dict:
     settings = get_settings()
@@ -349,6 +358,7 @@ def index(request: Request) -> HTMLResponse:
         {
             "plants": [present_plant(recover_stale_plant_generation_if_needed(row)) for row in db.list_plants()],
             "recent_observations": recent_observations,
+            "observation_count": db.count_observations(),
             "review_count": len(review_observations) + len(review_plants),
         },
     )
@@ -597,6 +607,7 @@ def correct_observation(
     scientific_name: str | None = Form(default=None),
     note: str | None = Form(default=None),
     location_label: str | None = Form(default=None),
+    confirm_identity: bool = Form(default=False),
 ) -> dict:
     if not common_name_ja.strip() and not (scientific_name or "").strip():
         raise HTTPException(status_code=400, detail="植物名または学名を入力してください。")
@@ -607,6 +618,7 @@ def correct_observation(
             scientific_name=scientific_name,
             note=note,
             location_label=location_label,
+            confirm_identity=confirm_identity,
         )
     except ValueError:
         raise HTTPException(status_code=404, detail="観察記録が見つかりません。") from None
@@ -908,6 +920,20 @@ def format_analysis_error(exc: Exception) -> str:
 
 def present_plant(row, absolute_urls: bool = False) -> dict:
     item = dict(row)
+    search_names = [item.get("display_name"), item.get("common_name_ja"), item.get("scientific_name")]
+    try:
+        aliases = json.loads(item.get("aliases_json") or "[]")
+        if isinstance(aliases, list):
+            search_names.extend(name for name in aliases if isinstance(name, str))
+    except (TypeError, json.JSONDecodeError):
+        pass
+    for raw in (item.pop("observation_search_text", "") or "").split("\x1e"):
+        analysis = parse_json_text(raw)
+        search_names.extend([analysis.get("common_name_ja"), analysis.get("scientific_name")])
+        for candidate in analysis.get("candidates", []) or []:
+            if isinstance(candidate, dict):
+                search_names.extend([candidate.get("common_name_ja"), candidate.get("scientific_name")])
+    item["search_names"] = " ".join(name for name in search_names if isinstance(name, str))
     item["representative_image_url"] = media_url(item.get("representative_image_path"))
     item["detail_url"] = f"/plants/{item['id']}"
     item["last_seen_label"] = short_date(item.get("last_observed_at"))

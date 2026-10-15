@@ -190,12 +190,26 @@
   if ('serviceWorker' in navigator && window.isSecureContext) {
     window.addEventListener('load', () => {
       const scopePath = getAppRootPath();
-      const serviceWorkerUrl = new URL(`${scopePath.replace(/^\//, '')}static/service-worker.js`, window.location.origin + '/');
-      navigator.serviceWorker.register(serviceWorkerUrl.pathname, { scope: scopePath }).catch(() => {});
+      const serviceWorkerUrl = new URL(`${scopePath.replace(/^\//, '')}service-worker.js`, window.location.origin + '/');
+      navigator.serviceWorker.register(serviceWorkerUrl.pathname, { scope: scopePath, updateViaCache: 'none' }).catch((error) => {
+        console.warn('オフライン用の画面保存を開始できませんでした。', error);
+      });
     });
   }
 
   if (typeof document !== 'undefined') {
+    const showOfflineState = () => {
+      if (navigator.onLine && !document.body.dataset.offlineView) return;
+      if (document.getElementById('offlineViewNotice')) return;
+      const notice = document.createElement('p');
+      notice.id = 'offlineViewNotice';
+      notice.className = 'pc-admin-banner';
+      notice.setAttribute('role', 'status');
+      notice.textContent = 'オフライン表示中 / 最新ではありません。写真とメモは端末に保存できます。';
+      document.querySelector('main')?.prepend(notice);
+    };
+    document.addEventListener('DOMContentLoaded', showOfflineState);
+    window.addEventListener('offline', showOfflineState);
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', () => bindOnlineLinks());
     } else {

@@ -14,7 +14,7 @@ from PIL import Image
 from server.app import config, db, main
 from server.app.config import gemini_model_choices, get_settings
 from server.app.main import app, format_analysis_error, parse_analysis
-from server.app.services import activity_log, diagnostics, export_store, observation_cleanup
+from server.app.services import activity_log, diagnostics, export_store, observation_cleanup, image_store
 from server.app.services.connectivity import is_private_lan_ip, is_tailscale_ip, tailscale_https_urls_from_status
 from server.app.services.gemini_cli import (
     analyze_images,
@@ -56,6 +56,9 @@ class ServiceTests(unittest.TestCase):
             "config_export_dir": config.EXPORT_DIR,
             "config_db_path": config.DB_PATH,
             "db_path": db.DB_PATH,
+            "db_image_dir": db.IMAGE_DIR,
+            "main_image_dir": main.IMAGE_DIR,
+            "store_image_dir": image_store.IMAGE_DIR,
             "export_db_path": export_store.DB_PATH,
             "export_image_dir": export_store.IMAGE_DIR,
             "export_export_dir": export_store.EXPORT_DIR,
@@ -67,6 +70,11 @@ class ServiceTests(unittest.TestCase):
             "diagnostics_db_path": diagnostics.DB_PATH,
         }
 
+        # All tests use an initialized temporary database, including page rendering.
+        self._test_data = TemporaryDirectory()
+        self.addCleanup(self._test_data.cleanup)
+        self._use_temp_data_dir(self._test_data.name)
+
     def tearDown(self):
         main.ANALYSIS_PROGRESS.clear()
         main.ANALYSIS_RUNS.clear()
@@ -76,6 +84,9 @@ class ServiceTests(unittest.TestCase):
         config.EXPORT_DIR = self._originals["config_export_dir"]
         config.DB_PATH = self._originals["config_db_path"]
         db.DB_PATH = self._originals["db_path"]
+        db.IMAGE_DIR = self._originals["db_image_dir"]
+        main.IMAGE_DIR = self._originals["main_image_dir"]
+        image_store.IMAGE_DIR = self._originals["store_image_dir"]
         export_store.DB_PATH = self._originals["export_db_path"]
         export_store.IMAGE_DIR = self._originals["export_image_dir"]
         export_store.EXPORT_DIR = self._originals["export_export_dir"]
@@ -105,6 +116,7 @@ class ServiceTests(unittest.TestCase):
                 self.assertEqual(len(paths), count)
                 self.assertTrue(all(path.exists() for path in paths))
                 self.assertTrue(all(path.suffix == ".jpg" for path in paths))
+                self.assertTrue(all(path.is_relative_to(config.IMAGE_DIR) for path in paths))
 
     def test_build_prompt_includes_optional_analysis_comment(self):
         with TemporaryDirectory() as tmp:
@@ -1111,6 +1123,113 @@ class ServiceTests(unittest.TestCase):
             content = (Path(tmp) / "server.log").read_text(encoding="utf-8")
             self.assertIn("test_event ok", content)
 
+    def test_startup_backfill_does_not_touch_unchanged_profiles(self):
+        with TemporaryDirectory() as tmp:
+            self._use_temp_data_dir(tmp)
+            db.create_observation(observation_id="startup-profile", image_paths=self._create_fake_images("startup-profile"), captured_at=None, note=None, location_label=None, latitude=None, longitude=None)
+            plant_id = db.save_analysis_result("startup-profile", {"common_name_ja": "既存植物", "confidence": .8, "basic_profile_text": "既存の解説"})
+            with db.connect() as conn:
+                conn.execute("UPDATE plants SET updated_at='2000-01-01T00:00:00+00:00' WHERE id=?", (plant_id,))
+            before = dict(db.get_plant(plant_id))
+            db.init_db()
+            db.init_db()
+            self.assertEqual(before, dict(db.get_plant(plant_id)))
+
+    def test_metadata_edit_preserves_identity_candidates_and_failure(self):
+        with TemporaryDirectory() as tmp:
+            self._use_temp_data_dir(tmp)
+            client = TestClient(app)
+            for status in ("needs_review", "analyzed", "analysis_failed"):
+                with self.subTest(status=status):
+                    obs_id = f"metadata-{status}"
+                    db.create_observation(observation_id=obs_id, image_paths=self._create_fake_images(obs_id), captured_at=None, note="before", location_label=None, latitude=None, longitude=None)
+                    db.save_analysis_result(obs_id, {
+                        "common_name_ja": "テスト植物", "scientific_name": "Test plant", "confidence": .37,
+                        "candidates": [{"common_name_ja": "候補", "confidence": .37, "reason": "test"}],
+                    })
+                    db.set_observation_status(obs_id, status, "failure" if status == "analysis_failed" else None)
+                    before = dict(db.get_observation(obs_id))
+                    with db.connect() as conn:
+                        candidates = [tuple(r) for r in conn.execute("SELECT * FROM candidate_names WHERE observation_id=?", (obs_id,))]
+                    response = client.post(f"/api/observations/{obs_id}/correction", headers={"X-Plant-Dex-Api-Key": get_settings().api_key}, data={
+                        "common_name_ja": "テスト植物", "scientific_name": "Test plant", "note": "メモだけ変更", "location_label": "庭",
+                    })
+                    self.assertEqual(response.status_code, 200)
+                    after = dict(db.get_observation(obs_id))
+                    for key in ("status", "confidence", "raw_result_json", "plant_id", "error_message"):
+                        self.assertEqual(before[key], after[key], key)
+                    with db.connect() as conn:
+                        self.assertEqual(candidates, [tuple(r) for r in conn.execute("SELECT * FROM candidate_names WHERE observation_id=?", (obs_id,))])
+                    self.assertEqual(after["note"], "メモだけ変更")
+
+    def test_note_edit_after_failure_without_identity_does_not_create_plant(self):
+        with TemporaryDirectory() as tmp:
+            self._use_temp_data_dir(tmp)
+            db.create_observation(observation_id="failed-no-identity", image_paths=self._create_fake_images("failed-no-identity"), captured_at=None, note=None, location_label=None, latitude=None, longitude=None)
+            db.set_observation_status("failed-no-identity", "analysis_failed", "CLI failure")
+            response = TestClient(app).post("/api/observations/failed-no-identity/correction", headers={"X-Plant-Dex-Api-Key": get_settings().api_key}, data={"common_name_ja": "解析待ち", "note": "メモだけ"})
+            self.assertEqual(response.status_code, 200)
+            observation = db.get_observation("failed-no-identity")
+            self.assertEqual(observation["status"], "analysis_failed")
+            self.assertIsNone(observation["plant_id"])
+            self.assertIsNone(observation["raw_result_json"])
+            self.assertEqual(db.list_plants(), [])
+
+    def test_explicit_confirmation_of_same_name_still_works(self):
+        with TemporaryDirectory() as tmp:
+            self._use_temp_data_dir(tmp)
+            db.create_observation(observation_id="confirm-same", image_paths=self._create_fake_images("confirm-same"), captured_at=None, note=None, location_label=None, latitude=None, longitude=None)
+            db.save_analysis_result("confirm-same", {"common_name_ja": "植物", "confidence": .37, "candidates": []})
+            client = TestClient(app)
+            response = client.post("/api/observations/confirm-same/correction", headers={"X-Plant-Dex-Api-Key": get_settings().api_key}, data={"common_name_ja": "植物", "confirm_identity": "true"})
+            self.assertEqual(response.status_code, 200)
+            row = db.get_observation("confirm-same")
+            self.assertEqual(row["status"], "analyzed")
+            self.assertEqual(json.loads(row["raw_result_json"])["ai_confidence"], .37)
+
+    def test_library_search_includes_observation_names_and_marks_uncertain(self):
+        with TemporaryDirectory() as tmp:
+            self._use_temp_data_dir(tmp)
+            db.create_observation(observation_id="search-alias", image_paths=self._create_fake_images("search-alias"), captured_at=None, note=None, location_label=None, latitude=None, longitude=None)
+            plant_id = db.save_analysis_result("search-alias", {"common_name_ja": "サルビア", "scientific_name": "Salvia", "confidence": .37})
+            with db.connect() as conn:
+                conn.execute("UPDATE plants SET display_name=?,common_name_ja=?,aliases_json=? WHERE id=?", ("メドーセージ", "メドーセージ", json.dumps(["別名"]), plant_id))
+            plant = main.present_plant(db.list_plants()[0])
+            self.assertIn("サルビア", plant["search_names"])
+            self.assertIn("別名", plant["search_names"])
+            self.assertEqual(plant["identity_needs_review"], 1)
+            self.assertNotIn("observation_search_text", plant)
+
+    def test_home_counts_all_observations_not_just_recent_twenty(self):
+        with TemporaryDirectory() as tmp:
+            self._use_temp_data_dir(tmp)
+            paths = self._create_fake_images("count")
+            for i in range(25):
+                db.create_observation(observation_id=f"count-{i}", image_paths=paths, captured_at=None, note=None, location_label=None, latitude=None, longitude=None)
+                db.set_observation_status(f"count-{i}", "analyzed")
+            self.assertEqual(db.count_observations(), 25)
+            self.assertEqual(len(db.list_recent_observations()), 20)
+            response = TestClient(app).get("/")
+            self.assertIn('<span>観察</span><strong>25</strong>', response.text)
+
+    def test_plants_only_review_exposes_failure_and_search_script(self):
+        with TemporaryDirectory() as tmp:
+            self._use_temp_data_dir(tmp)
+            plant_id = db.create_pending_manual_plant(common_name_ja="確認待ち植物", scientific_name=None)
+            db.fail_plant_profile_generation(plant_id, "QA profile failure")
+            response = TestClient(app).get("/review")
+            self.assertEqual(response.status_code, 200)
+            self.assertIn("QA profile failure", response.text)
+            self.assertIn("reviewSearch.addEventListener", response.text)
+            self.assertIn('class="status-pill danger"', response.text)
+
+    def test_service_worker_can_control_application_root(self):
+        response = TestClient(app).get("/service-worker.js")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("javascript", response.headers["content-type"])
+        self.assertEqual(response.headers["service-worker-allowed"], "/")
+        self.assertEqual(response.headers["cache-control"], "no-cache")
+
     def _use_temp_data_dir(self, tmp: str) -> None:
         root = Path(tmp) / "data"
         config.DATA_DIR = root
@@ -1119,6 +1238,10 @@ class ServiceTests(unittest.TestCase):
         config.EXPORT_DIR = root / "exports"
         config.DB_PATH = root / "plants.sqlite"
         db.DB_PATH = config.DB_PATH
+        db.IMAGE_DIR = config.IMAGE_DIR
+        main.IMAGE_DIR = config.IMAGE_DIR
+        image_store.IMAGE_DIR = config.IMAGE_DIR
+        activity_log.LOG_DIR = config.LOG_DIR
         export_store.DB_PATH = config.DB_PATH
         export_store.IMAGE_DIR = config.IMAGE_DIR
         export_store.EXPORT_DIR = config.EXPORT_DIR

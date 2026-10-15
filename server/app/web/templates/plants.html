@@ -12,24 +12,6 @@
   <section class="panel">
     <div class="section-title">
       <div>
-        <p class="eyebrow">Create</p>
-        <h2>名前から図鑑を生成</h2>
-      </div>
-    </div>
-    <p>観察がなくても、植物名を入力して図鑑プロフィールを先に作れます。</p>
-    <div class="inventory-tools">
-      <label for="manualCommonName">植物名</label>
-      <input id="manualCommonName" class="search-input" type="text" autocomplete="off" placeholder="例: シクラメン">
-    </div>
-    <button id="createPlantBtn" class="btn btn-primary" type="button">図鑑を生成する</button>
-    <p class="field-help">アプリパスワードとAntigravityモデルは <a href="/settings">設定</a> で変更できます。学名はAIが推定し、曖昧な場合は作成しません。</p>
-    <p id="createPlantStatus" class="action-status"></p>
-    <p id="createPlantTimer" class="field-help" hidden>経過 0秒</p>
-  </section>
-
-  <section class="panel">
-    <div class="section-title">
-      <div>
         <p class="eyebrow">Inventory</p>
         <h2>植物一覧</h2>
       </div>
@@ -45,15 +27,17 @@
           <a
             class="plant-card"
             href="/plants/{{ plant.id }}"
-            data-search-text="{{ (plant.display_name ~ ' ' ~ (plant.scientific_name or '') ~ ' ' ~ (plant.basic_profile_text or '') ~ ' ' ~ (plant.visual_appeal_text or '') ~ ' ' ~ (plant.care_notes or '') ~ ' ' ~ (plant.profile_generation_progress.label or '') ~ ' ' ~ (plant.profile_generation_progress.error_message or '')) | lower }}"
+            data-search-text="{{ (plant.search_names ~ ' ' ~ (plant.basic_profile_text or '') ~ ' ' ~ (plant.visual_appeal_text or '') ~ ' ' ~ (plant.care_notes or '') ~ ' ' ~ (plant.profile_generation_progress.label or '') ~ ' ' ~ (plant.profile_generation_progress.error_message or '')) | lower }}"
           >
             {% if plant.representative_image_url %}
               <img src="{{ plant.representative_image_url }}" alt="{{ plant.display_name }}">
             {% endif %}
             <div class="plant-card-body">
-              <span class="status-pill {% if plant.profile_generation_progress.phase in ['queued', 'analyzing'] %}accent{% elif plant.profile_generation_progress.phase == 'analysis_failed' %}danger{% endif %}">
-                {% if plant.profile_generation_progress.phase in ['queued', 'analyzing', 'analysis_failed'] %}
+              <span class="status-pill {% if plant.profile_generation_progress.phase == 'failed' %}danger{% elif plant.profile_generation_progress.phase in ['queued', 'analyzing'] or plant.identity_needs_review %}accent{% endif %}">
+                {% if plant.profile_generation_progress.phase in ['queued', 'analyzing', 'failed'] %}
                   {{ plant.profile_generation_progress.label }}
+                {% elif plant.identity_needs_review %}
+                  名前は要確認
                 {% else %}
                   図鑑
                 {% endif %}
@@ -70,6 +54,24 @@
     {% endif %}
   </section>
 
+  <details class="panel" id="manualPlantDetails">
+    <summary>名前から図鑑を生成</summary>
+    <div class="section-title">
+      <div>
+        <p class="eyebrow">Create</p>
+        <h2>名前から図鑑を生成</h2>
+      </div>
+    </div>
+    <p>観察がなくても、植物名を入力して図鑑プロフィールを先に作れます。</p>
+    <div class="inventory-tools">
+      <label for="manualCommonName">植物名</label>
+      <input id="manualCommonName" class="search-input" type="text" autocomplete="off" placeholder="例: シクラメン">
+    </div>
+    <button id="createPlantBtn" class="btn btn-primary" type="button">図鑑を生成する</button>
+    <p class="field-help">アプリパスワードとAntigravityモデルは <a href="/settings">設定</a> で変更できます。学名はAIが推定し、曖昧な場合は作成しません。</p>
+    <p id="createPlantStatus" class="action-status"></p>
+    <p id="createPlantTimer" class="field-help" hidden>経過 0秒</p>
+  </details>
   <script>
       const createPlantJobKey = 'ai_plantgraphy_create_plant_job';
       const createPlantNameInput = document.getElementById('manualCommonName');
@@ -160,6 +162,7 @@
             ? data.plants.find((item) => (item.display_name || '').trim() === (job.commonName || '').trim())
             : null;
           if (!plant || plant.profile_generation_progress?.phase === 'queued' || plant.profile_generation_progress?.phase === 'analyzing') {
+            document.getElementById('manualPlantDetails').open = true;
             createPlantNameInput.value = job.commonName;
             createPlantStatus.textContent = plant?.profile_generation_progress?.label || '図鑑を生成しています...';
             createPlantStatus.className = 'action-status is-progress';

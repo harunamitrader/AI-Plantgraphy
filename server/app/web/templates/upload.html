@@ -64,12 +64,14 @@
       <p class="field-help">アプリパスワードとAntigravityモデルは <a href="/settings">設定</a> で変更できます。</p>
       <p class="field-help">サーバーが停止中でも、PWAを一度開いていれば端末保存だけ先に進められます。</p>
       <p id="uploadStatus" class="action-status"></p>
+      <p id="autosaveStatus" class="field-help" role="status" aria-live="polite"></p>
     </form>
   </section>
 {% endblock %}
 
 {% block scripts %}
   <script>
+    window.addEventListener('load', async () => {
     const form = document.getElementById('uploadForm');
     const galleryInput = document.getElementById('galleryImages');
     const cameraInput = document.getElementById('cameraImages');
@@ -95,6 +97,38 @@
     let cameraStream = null;
     const MAX_UPLOAD_EDGE = 1280;
     const JPEG_QUALITY = 0.78;
+    const uploadSession = window.AIPlantgraphyUploadSession.create({
+      getSnapshot: () => ({
+        note: document.getElementById('note').value,
+        locationLabel: document.getElementById('locationLabel').value,
+        geminiModel: appConfig.getStoredGeminiModel(),
+        apiBaseUrl: appConfig.getApiBaseUrl(),
+        selectedImageIds: getSelectedCandidates().map((candidate) => candidate.id),
+        images: candidates.map((candidate) => ({id: candidate.id, name: candidate.file.name, type: candidate.file.type, blob: candidate.file}))
+      }),
+      restore: (draft) => {
+        document.getElementById('note').value = draft.note || '';
+        const location = document.getElementById('locationLabel');
+        if (draft.locationLabel && !Array.from(location.options).some((option) => option.value === draft.locationLabel)) {
+          location.add(new Option(draft.locationLabel, draft.locationLabel));
+        }
+        location.value = draft.locationLabel || '';
+        candidates = (draft.images || []).map((image) => {
+          const file = new File([image.blob], image.name, {type: image.type || 'image/jpeg'});
+          return {id: image.id, file, selected: (draft.selectedImageIds || []).includes(image.id), url: URL.createObjectURL(file)};
+        });
+        nextCandidateId = Math.max(0, ...candidates.map((candidate) => Number(candidate.id) || 0)) + 1;
+        renderCandidates();
+      },
+      onStatus: (message, isError) => {
+        const target = document.getElementById('autosaveStatus');
+        target.textContent = message;
+        target.className = isError ? 'field-help is-error' : 'field-help';
+      }
+    });
+    document.getElementById('note').addEventListener('input', () => uploadSession.schedule());
+    document.getElementById('locationLabel').addEventListener('change', () => uploadSession.schedule());
+
 
     galleryInput.addEventListener('change', async () => {
       await addCandidates(Array.from(galleryInput.files));
@@ -139,6 +173,7 @@
       }
       selectLatestCandidates();
       renderCandidates();
+      uploadSession.schedule();
     }
 
     async function optimizeImageForUpload(file) {
@@ -197,6 +232,7 @@
       }
       candidate.selected = !candidate.selected;
       renderCandidates();
+      uploadSession.schedule();
     }
 
     function removeCandidate(id) {
@@ -209,6 +245,7 @@
         selectLatestCandidates();
       }
       renderCandidates();
+      uploadSession.schedule();
     }
 
     function getSelectedCandidates() {
@@ -330,20 +367,9 @@
         return;
       }
       saveDraftButton.disabled = true;
+      form.inert = true;
       try {
-        await window.AIPlantgraphyDrafts.saveDraft({
-          note: document.getElementById('note').value,
-          locationLabel: document.getElementById('locationLabel').value,
-          geminiModel: appConfig ? appConfig.getStoredGeminiModel() : '',
-          apiBaseUrl: appConfig ? appConfig.getApiBaseUrl() : '',
-          selectedImageIds: selected.map((candidate) => candidate.id),
-          images: candidates.map((candidate) => ({
-            id: candidate.id,
-            name: candidate.file.name,
-            type: candidate.file.type,
-            blob: candidate.file
-          }))
-        });
+        await uploadSession.keepDraft();
         setStatus('端末に保存しました。サーバー起動後に未送信一覧から送信できます。', false);
         window.setTimeout(() => {
           window.location.href = appConfig ? appConfig.pageUrl('pending-local') : '/pending-local';
@@ -352,6 +378,7 @@
         setStatus(`保存できませんでした: ${err.message}`, true);
       } finally {
         saveDraftButton.disabled = false;
+        form.inert = false;
       }
     });
 
@@ -389,6 +416,8 @@
       formData.append('gemini_model', geminiModel);
 
       try {
+        form.inert = true;
+        await uploadSession.save().catch(() => {});
         const response = await fetch(appConfig.apiUrl('/api/observations'), {
           method: 'POST',
           headers: {
@@ -402,10 +431,13 @@
           throw new Error(data.detail || '送信に失敗しました。');
         }
 
+        if (!data.observation_id) throw new Error('送信結果を確認できませんでした。下書きは端末に残しています。');
+        await uploadSession.clear().catch(() => {});
         setStatus('解析を開始しました。完了したら詳細ページへ移動します。', false);
         startElapsedTimer('解析待ち');
         pollObservation(data.observation_id);
       } catch (err) {
+        form.inert = false;
         stopElapsedTimer();
         uploadButton.disabled = false;
         saveDraftButton.disabled = false;
@@ -455,7 +487,9 @@
         } catch (err) {
           window.clearInterval(timer);
           stopElapsedTimer();
+          form.inert = false;
           uploadButton.disabled = false;
+          saveDraftButton.disabled = false;
           setStatus(`状態確認に失敗しました: ${err.message}`, true);
         }
       }, 5000);
@@ -489,6 +523,8 @@
       }
     }
 
+    await uploadSession.load().catch(() => {});
     refreshUploadTarget();
+    });
   </script>
 {% endblock %}

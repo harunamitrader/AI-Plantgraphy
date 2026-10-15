@@ -5,10 +5,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#2e7a55">
     <title>確認待ち | AI Plantgraphy</title>
-    <link rel="manifest" href="./manifest.webmanifest?v=pages-v17">
+    <link rel="manifest" href="./manifest.webmanifest?v=pages-v19">
     <link rel="icon" href="./static/icons/icon-192.png">
     <link rel="apple-touch-icon" href="./static/icons/icon-192.png">
-    <link rel="stylesheet" href="./static/style.css?v=pages-v17">
+    <link rel="stylesheet" href="./static/style.css?v=pages-v19">
   </head>
   <body>
     <header class="site-header">
@@ -51,8 +51,8 @@
       </section>
     </main>
 
-    <script src="./static/view-cache.js?v=pages-v17" defer></script>
-    <script src="./static/app.js?v=pages-v17" defer></script>
+    <script src="./static/view-cache.js?v=pages-v19" defer></script>
+    <script src="./static/app.js?v=pages-v19" defer></script>
     <script>
       window.addEventListener('load', async () => {
         const appConfig = window.AIPlantgraphyApp;
@@ -107,13 +107,13 @@
               ? `<img src="${appConfig.resolveServerUrl(firstImage)}" alt="${escapeHtml(plant.display_name || '図鑑')}">`
               : '';
             const progress = plant.profile_generation_progress || {};
-            const statusClass = progress.phase === 'analysis_failed' ? 'danger' : progress.phase === 'queued' || progress.phase === 'analyzing' ? 'accent' : '';
-            const statusLabel = progress.phase === 'queued' || progress.phase === 'analyzing' || progress.phase === 'analysis_failed'
+            const statusClass = progress.phase === 'failed' ? 'danger' : progress.phase === 'queued' || progress.phase === 'analyzing' ? 'accent' : '';
+            const statusLabel = progress.phase === 'queued' || progress.phase === 'analyzing' || progress.phase === 'failed'
               ? progress.label || '図鑑'
               : '図鑑';
             const detailText = progress.phase === 'queued' || progress.phase === 'analyzing'
               ? `経過 ${typeof progress.elapsed_seconds === 'number' ? progress.elapsed_seconds : 0}秒`
-              : progress.phase === 'analysis_failed'
+              : progress.phase === 'failed'
                 ? (progress.error_message || '図鑑生成に失敗しました。')
                 : '図鑑';
             card.innerHTML = `

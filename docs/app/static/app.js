@@ -215,8 +215,10 @@
   if ('serviceWorker' in navigator && window.isSecureContext) {
     window.addEventListener('load', () => {
       const scopePath = getAppRootPath();
-      const serviceWorkerUrl = new URL(`${scopePath.replace(/^\//, '')}static/service-worker.js`, window.location.origin + '/');
-      navigator.serviceWorker.register(serviceWorkerUrl.pathname, { scope: scopePath }).catch(() => {});
+      const serviceWorkerUrl = new URL(`${scopePath.replace(/^\//, '')}service-worker.js`, window.location.origin + '/');
+      navigator.serviceWorker.register(serviceWorkerUrl.pathname, { scope: scopePath, updateViaCache: 'none' }).catch((error) => {
+        console.warn('オフライン用の画面保存を開始できませんでした。', error);
+      });
     });
   }
 

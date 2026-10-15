@@ -261,6 +261,8 @@
         <textarea id="correctNote" rows="3">{{ observation.note or '' }}</textarea>
         <label for="correctLocationLabel">場所ラベル</label>
         <input id="correctLocationLabel" type="text" value="{{ observation.location_label or '' }}">
+        <label><input id="confirmIdentity" type="checkbox"> この植物名で確定する</label>
+        <p class="field-help">メモ・場所だけの保存では、AIの信頼度と確認待ちの状態を保ちます。植物名・学名を変更した場合は手動修正として保存します。</p>
         <button id="correctionBtn" class="btn btn-primary" type="button">修正して保存する</button>
         <p id="correctionStatus" class="action-status"></p>
       </div>
@@ -327,6 +329,7 @@
         formData.append('scientific_name', document.getElementById('correctScientificName').value);
         formData.append('note', document.getElementById('correctNote').value);
         formData.append('location_label', document.getElementById('correctLocationLabel').value);
+        formData.append('confirm_identity', document.getElementById('confirmIdentity').checked ? 'true' : 'false');
 
         const btn = document.getElementById('correctionBtn');
         btn.disabled = true;

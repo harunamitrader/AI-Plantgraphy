@@ -5,10 +5,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#2e7a55">
     <title>植物を追加 | AI Plantgraphy</title>
-    <link rel="manifest" href="./manifest.webmanifest?v=pages-v17">
+    <link rel="manifest" href="./manifest.webmanifest?v=pages-v19">
     <link rel="icon" href="./static/icons/icon-192.png">
     <link rel="apple-touch-icon" href="./static/icons/icon-192.png">
-    <link rel="stylesheet" href="./static/style.css?v=pages-v17">
+    <link rel="stylesheet" href="./static/style.css?v=pages-v19">
   </head>
   <body>
     <header class="site-header">
@@ -84,6 +84,7 @@
           <p class="field-help">アプリパスワードとAntigravityモデルは <a href="./settings.html">設定</a> で変更できます。</p>
           <p class="field-help">共用フロントなので、必ず自分のPCの接続先URLを設定してから送信してください。</p>
           <p id="uploadStatus" class="action-status"></p>
+          <p id="autosaveStatus" class="field-help" role="status" aria-live="polite"></p>
         </form>
       </section>
 
@@ -100,8 +101,9 @@
       </section>
     </main>
 
-    <script src="./static/offline-drafts.js?v=pages-v17" defer></script>
-    <script src="./static/app.js?v=pages-v17" defer></script>
+    <script src="./static/offline-drafts.js?v=pages-v19" defer></script>
+    <script src="./static/app.js?v=pages-v19" defer></script>
+    <script src="./static/upload-session.js?v=pages-v19" defer></script>
     <script>
       window.addEventListener('load', async () => {
         const form = document.getElementById('uploadForm');
@@ -134,6 +136,38 @@
         const LAST_LOCATION_KEY = 'ai-plantgraphy:last-location-label';
         const MAX_UPLOAD_EDGE = 1280;
         const JPEG_QUALITY = 0.78;
+        const uploadSession = window.AIPlantgraphyUploadSession.create({
+          getSnapshot: () => ({
+            note: document.getElementById('note').value,
+            locationLabel: document.getElementById('locationLabel').value,
+            geminiModel: appConfig.getStoredGeminiModel(),
+            apiBaseUrl: appConfig.getApiBaseUrl(),
+            selectedImageIds: getSelectedCandidates().map((candidate) => candidate.id),
+            images: candidates.map((candidate) => ({id: candidate.id, name: candidate.file.name, type: candidate.file.type, blob: candidate.file}))
+          }),
+          restore: (draft) => {
+            document.getElementById('note').value = draft.note || '';
+            const location = document.getElementById('locationLabel');
+            if (draft.locationLabel && !Array.from(location.options).some((option) => option.value === draft.locationLabel)) {
+              location.add(new Option(draft.locationLabel, draft.locationLabel));
+            }
+            location.value = draft.locationLabel || '';
+            candidates = (draft.images || []).map((image) => {
+              const file = new File([image.blob], image.name, {type: image.type || 'image/jpeg'});
+              return {id: image.id, file, selected: (draft.selectedImageIds || []).includes(image.id), url: URL.createObjectURL(file)};
+            });
+            nextCandidateId = Math.max(0, ...candidates.map((candidate) => Number(candidate.id) || 0)) + 1;
+            renderCandidates();
+          },
+          onStatus: (message, isError) => {
+            const target = document.getElementById('autosaveStatus');
+            target.textContent = message;
+            target.className = isError ? 'field-help is-error' : 'field-help';
+          }
+        });
+        document.getElementById('note').addEventListener('input', () => uploadSession.schedule());
+        document.getElementById('locationLabel').addEventListener('change', () => uploadSession.schedule());
+
 
         function getLastLocationLabel() {
           try {
@@ -284,6 +318,7 @@
               }
               candidate.selected = !candidate.selected;
               renderCandidates();
+              uploadSession.schedule();
             });
 
             const remove = document.createElement('button');
@@ -297,6 +332,7 @@
                 selectLatestCandidates();
               }
               renderCandidates();
+              uploadSession.schedule();
             });
 
             controls.appendChild(check);
@@ -320,6 +356,7 @@
           }
           selectLatestCandidates();
           renderCandidates();
+          uploadSession.schedule();
         }
 
         async function startContinuousCamera() {
@@ -411,20 +448,9 @@
             return;
           }
           saveDraftButton.disabled = true;
+          form.inert = true;
           try {
-            await window.AIPlantgraphyDrafts.saveDraft({
-              note: document.getElementById('note').value,
-              locationLabel,
-              geminiModel: appConfig ? appConfig.getStoredGeminiModel() : '',
-              apiBaseUrl: appConfig ? appConfig.getApiBaseUrl() : '',
-              selectedImageIds: selected.map((candidate) => candidate.id),
-              images: candidates.map((candidate) => ({
-                id: candidate.id,
-                name: candidate.file.name,
-                type: candidate.file.type,
-                blob: candidate.file
-              }))
-            });
+            await uploadSession.keepDraft();
             saveLastLocationLabel(locationLabel);
             resetUploadState();
             setStatus('端末に保存しました。次の植物を続けて追加できます。未送信一覧からも確認できます。', false);
@@ -432,6 +458,7 @@
             setStatus(`保存できませんでした: ${error.message}`, true);
           } finally {
             saveDraftButton.disabled = false;
+            form.inert = false;
           }
         });
 
@@ -467,6 +494,8 @@
           formData.append('gemini_model', geminiModel);
 
           try {
+            form.inert = true;
+            await uploadSession.save().catch(() => {});
             const response = await fetch(appConfig.apiUrl('/api/observations'), {
               method: 'POST',
               headers: { 'X-Plant-Dex-Api-Key': apiKey },
@@ -476,6 +505,9 @@
             if (!response.ok) {
               throw new Error(data.detail || '送信に失敗しました。');
             }
+            if (!data.observation_id) throw new Error('送信結果を確認できませんでした。下書きは端末に残しています。');
+            await uploadSession.clear().catch(() => {});
+            form.inert = false;
             stopElapsedTimer();
             saveLastLocationLabel(locationLabel);
             const thumbUrl = URL.createObjectURL(files[0]);
@@ -483,6 +515,7 @@
             resetUploadState();
             setStatus('解析を開始しました。続けて撮影して送れます。結果は下の「解析キュー」に表示されます。', false);
           } catch (error) {
+            form.inert = false;
             stopElapsedTimer();
             uploadButton.disabled = false;
             saveDraftButton.disabled = false;
@@ -547,16 +580,20 @@
         function renderQueueItem(item, view) {
           const seconds = Math.max(0, Math.floor((Date.now() - item.startedAt) / 1000));
           const link = appConfig ? appConfig.observationUrl(item.id) : item.id;
-          item.el.dataset.status = view.done ? (view.failed ? 'failed' : 'done') : 'analyzing';
+          item.el.dataset.status = view.done ? (view.failed ? 'failed' : view.needsReview ? 'needs_review' : 'done') : 'analyzing';
           item.el.innerHTML = `
             <img class="queue-thumb" src="${item.thumbUrl}" alt="解析中の写真">
             <div class="queue-body">
-              <span class="queue-state">${view.done ? (view.failed ? '解析できませんでした' : '解析完了') : `${view.label} ・ ${seconds}秒`}</span>
-              ${view.name ? `<strong class="queue-name">${view.name}</strong>` : '<strong class="queue-name queue-name-pending">解析中…</strong>'}
-              ${view.detail ? `<span class="queue-sub">${view.detail}</span>` : ''}
-              ${item.note ? `<span class="queue-note">📝 ${item.note}</span>` : ''}
+              <span class="queue-state">${view.done ? (view.failed ? '解析できませんでした' : view.needsReview ? '候補を確認してください' : '解析完了') : `${view.label} ・ ${seconds}秒`}</span>
+              ${view.name ? `<strong class="queue-name">${escapeQueueText(view.name)}</strong>` : `<strong class="queue-name queue-name-pending">${view.done ? '詳細を確認してください' : '解析中…'}</strong>`}
+              ${view.detail ? `<span class="queue-sub">${escapeQueueText(view.detail)}</span>` : ''}
+              ${item.note ? `<span class="queue-note">📝 ${escapeQueueText(item.note)}</span>` : ''}
               <a class="queue-link" href="${link}">詳細を見る →</a>
             </div>`;
+        }
+
+        function escapeQueueText(value) {
+          return String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
         }
 
         async function pollQueueItem(observationId) {
@@ -568,17 +605,21 @@
           try {
             const response = await fetch(appConfig.apiUrl(`/api/observations/${observationId}`));
             const data = await response.json();
+            if (!response.ok) {
+              throw new Error(data.detail || '状態を取得できませんでした。');
+            }
             const analysis = parseAnalysis(data.raw_result_json);
             const name = analysis.common_name_ja || analysis.scientific_name || '';
             const sci = analysis.scientific_name && analysis.scientific_name !== name ? analysis.scientific_name : '';
             const conf = typeof analysis.confidence === 'number' ? `信頼度 ${Math.round(analysis.confidence * 100)}%` : '';
             const detail = [sci, conf].filter(Boolean).join(' ・ ');
             const finished = data.status !== 'queued' && data.status !== 'analyzing';
-            const failed = data.status === 'failed' || data.status === 'error';
+            const failed = ['analysis_failed', 'failed', 'error'].includes(data.status);
             renderQueueItem(item, {
               label: progressLabel(data),
               name: name || (finished && !failed ? '名称を取得できませんでした' : ''),
-              detail,
+              detail: failed ? (data.error_message || '解析に失敗しました。詳細から再解析できます。') : detail,
+              needsReview: data.status === 'needs_review',
               done: finished,
               failed
             });
@@ -612,6 +653,7 @@
 
         renderLocationLabels([]);
         await refreshUploadTarget();
+        await uploadSession.load().catch(() => {});
 
         // Arriving from the floating button (#capture): jump straight into the
         // continuous camera so the user can start shooting right away.
