@@ -174,7 +174,8 @@
           }
 
           const storedModel = appConfig.getStoredGeminiModel();
-          const selectedModel = modelsBaseUrl === baseUrl ? settingsGeminiModel.value : storedModel;
+          const hasCurrentChoices = modelsBaseUrl === baseUrl && settingsGeminiModel.options.length > 1;
+          const selectedModel = hasCurrentChoices ? settingsGeminiModel.value : storedModel;
           const defaultLabel = choices.find((choice) => choice.value === defaultModel)?.label || defaultModel;
           settingsGeminiModel.replaceChildren(new Option(defaultLabel ? `PCの既定（${defaultLabel}）` : 'PCの既定', ''));
           choices.forEach((choice) => settingsGeminiModel.add(new Option(choice.label, choice.value)));
@@ -210,7 +211,10 @@
           } catch (error) {
             if (isCurrentRequest()) {
               currentServerName.textContent = '接続失敗';
-              setStatus(`接続確認に失敗しました: ${error.message}`, true);
+              const message = error instanceof TypeError
+                ? 'PCとTailscaleの接続を確認してください。Chromeでアクセスがブロックされている場合は、サイト設定でローカルネットワークへのアクセスを許可してください。'
+                : `接続確認に失敗しました: ${error.message}`;
+              setStatus(message, true);
             }
           }
         }
@@ -360,8 +364,33 @@
           }
         });
 
-        if (storedApiBase) {
+        async function connectToSavedPc() {
+          if (appConfig.requiresExplicitApiBaseUrl() && navigator.permissions?.query) {
+            let permission;
+            try {
+              if (new URL(storedApiBase).hostname.endsWith('.ts.net')) {
+                permission = await navigator.permissions.query({ name: 'local-network' });
+              }
+            } catch {
+              // Browsers without this permission API can try the saved connection directly.
+            }
+            if (bootstrapRequest || storedApiBase !== appConfig.getStoredApiBaseUrl()) {
+              return;
+            }
+            if (permission?.state === 'prompt') {
+              setStatus('「接続先を確認」を押し、ローカルネットワークへのアクセスを求められたら許可してください。');
+              return;
+            }
+            if (permission?.state === 'denied') {
+              setStatus('ブラウザーのサイト設定でローカルネットワークへのアクセスを許可し、「接続先を確認」を押してください。', true);
+              return;
+            }
+          }
           checkConnection();
+        }
+
+        if (storedApiBase) {
+          connectToSavedPc();
         }
       });
     </script>

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ai-plantgraphy-pages-v20';
+const CACHE_NAME = 'ai-plantgraphy-pages-v21';
 const CORE_ASSET_PATHS = [
   '',
   'index.html',
@@ -59,7 +59,8 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
-  if (event.request.method !== 'GET') {
+  // Cross-origin PC requests need to originate from the page so the browser can prompt for access.
+  if (event.request.method !== 'GET' || new URL(event.request.url).origin !== self.location.origin) {
     return;
   }
 

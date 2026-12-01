@@ -97,7 +97,7 @@ AI Plantgraphy の正面 UI は GitHub Pages の HTTPS ページです。
 
 1. `接続先URL` に、自分の PC の Tailscale HTTPS URL を入れる
 2. `アプリパスワード` を入れる
-3. `接続先を確認` を押し、PCからモデル一覧を取得する
+3. `接続先を確認` を押し、PCからモデル一覧を取得する。ブラウザーにローカルネットワークへのアクセスを求められたら許可する
 4. `Antigravityモデル` で Gemini 4 Hydrogen などを選ぶ。PCの設定に従う場合は `PCの既定` を選ぶ
 5. `この端末に保存` を押す
 
