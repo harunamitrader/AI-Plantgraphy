@@ -206,8 +206,9 @@
     settingsApiKey.value = storedApiKey;
 
     const settingsGeminiModel = document.getElementById('settingsGeminiModel');
-    if (storedModel) {
-      settingsGeminiModel.value = storedModel;
+    const selectedModel = storedModel.replace(/^Gemini 3\.[58] Flash (\((?:Low|Medium|High)\))$/, 'Gemini 4 Hydrogen $1');
+    if (selectedModel && Array.from(settingsGeminiModel.options).some((option) => option.value === selectedModel)) {
+      settingsGeminiModel.value = selectedModel;
     }
 
     document.getElementById('saveBrowserSettingsBtn').addEventListener('click', () => {

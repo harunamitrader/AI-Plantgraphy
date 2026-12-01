@@ -29,6 +29,7 @@ from server.app.services.gemini_cli import (
     normalize_result,
     parse_json_output,
     resolve_plant_identity_from_name,
+    run_gemini_prompt,
     strip_model_args,
     validate_identifier_payload,
 )
@@ -37,12 +38,13 @@ from server.app.services.image_store import MAX_IMAGE_EDGE, save_observation_ima
 
 class ServiceTests(unittest.TestCase):
     def test_retired_flash_model_names_are_migrated(self):
-        for effort in ("Low", "Medium", "High"):
-            with self.subTest(effort=effort):
-                self.assertEqual(
-                    clean_model_name(f" Gemini 3.5 Flash ({effort}) "),
-                    f"Gemini 3.8 Flash ({effort})",
-                )
+        for version in ("3.5", "3.8"):
+            for effort in ("Low", "Medium", "High"):
+                with self.subTest(version=version, effort=effort):
+                    self.assertEqual(
+                        clean_model_name(f" Gemini {version} Flash ({effort}) "),
+                        f"Gemini 4 Hydrogen ({effort})",
+                    )
         self.assertEqual(clean_model_name("Gemini 3.1 Pro (High)"), "Gemini 3.1 Pro (High)")
         self.assertEqual(clean_model_name(None), "")
 
@@ -629,6 +631,15 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(values[0], "ag-fast")
         self.assertIn("ag-balanced", values)
         self.assertIn("ag-quality", values)
+
+    def test_run_gemini_prompt_uses_hydrogen_cli_model_id(self):
+        settings = config.Settings(_env_file=None)
+        with patch("server.app.services.gemini_cli.get_settings", return_value=settings):
+            with patch("server.app.services.gemini_cli.run_antigravity_prompt", return_value="ok") as runner:
+                run_gemini_prompt("test")
+                self.assertEqual(runner.call_args.args[0][1:3], ["--model", "gemini-4-hydrogen-medium"])
+                run_gemini_prompt("test", gemini_model="Gemini 3.8 Flash (Low)")
+                self.assertEqual(runner.call_args.args[0][1:3], ["--model", "gemini-4-hydrogen-low"])
 
     def test_strip_model_args_allows_request_override(self):
         self.assertEqual(

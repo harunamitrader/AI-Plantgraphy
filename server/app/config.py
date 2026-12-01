@@ -11,17 +11,19 @@ IMAGE_DIR = DATA_DIR / "images"
 LOG_DIR = DATA_DIR / "logs"
 EXPORT_DIR = DATA_DIR / "exports"
 DB_PATH = DATA_DIR / "plants.sqlite"
-DEFAULT_GEMINI_MODEL_OPTIONS = (
-    "Gemini 3.8 Flash (Medium)",
-    "Gemini 3.8 Flash (High)",
-    "Gemini 3.8 Flash (Low)",
-    "Gemini 3.1 Pro (Low)",
-    "Gemini 3.1 Pro (High)",
-    "Claude Sonnet 4.6 (Thinking)",
-    "Claude Opus 4.6 (Thinking)",
-    "GPT-OSS 120B (Medium)",
-)
-GEMINI_MODEL_LABELS = {}
+DEFAULT_GEMINI_MODEL = "Gemini 4 Hydrogen (Medium)"
+GEMINI_MODEL_CLI_IDS = {
+    "Gemini 4 Hydrogen (Medium)": "gemini-4-hydrogen-medium",
+    "Gemini 4 Hydrogen (High)": "gemini-4-hydrogen-high",
+    "Gemini 4 Hydrogen (Low)": "gemini-4-hydrogen-low",
+    "Gemini 4 Hydrogen (XHigh)": "gemini-4-hydrogen-xhigh",
+    "Gemini 4 Neon (Low)": "gemini-4-neon-low",
+    "Gemini 4 Neon (High)": "gemini-4-neon-high",
+    "Gemini 4 Carbon (Medium)": "gemini-4-carbon-medium",
+    "Claude Sonnet 5.5 (Medium)": "claude-sonnet-5-5-medium",
+    "Claude Opus 5.5 (Medium)": "claude-opus-5-5-medium",
+}
+DEFAULT_GEMINI_MODEL_OPTIONS = tuple(GEMINI_MODEL_CLI_IDS)
 
 
 class Settings(BaseSettings):
@@ -31,7 +33,7 @@ class Settings(BaseSettings):
     shared_frontend_url: str = "https://harunamitrader.github.io/AI-Plantgraphy/app/"
     gemini_enabled: bool = False
     gemini_command: str = "agy"
-    gemini_model: str = "Gemini 3.8 Flash (Medium)"
+    gemini_model: str = DEFAULT_GEMINI_MODEL
     gemini_model_options: str = ",".join(DEFAULT_GEMINI_MODEL_OPTIONS)
     gemini_timeout_seconds: int = 180
     discord_webhook_url: str = ""
@@ -60,7 +62,7 @@ def gemini_model_choices() -> list[dict]:
     return [
         {
             "value": option,
-            "label": GEMINI_MODEL_LABELS.get(option, option),
+            "label": option,
         }
         for option in gemini_model_options()
     ]

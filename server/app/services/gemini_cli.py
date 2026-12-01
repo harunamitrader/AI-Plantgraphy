@@ -11,7 +11,7 @@ from json import JSONDecodeError
 from pathlib import Path
 from typing import Callable
 
-from ..config import PROJECT_DIR, get_settings
+from ..config import GEMINI_MODEL_CLI_IDS, PROJECT_DIR, get_settings
 
 try:
     from winpty import PtyProcess
@@ -251,6 +251,7 @@ def run_gemini_prompt(
     if model:
         command_parts = strip_model_args(command_parts)
     executable = shutil.which(command_parts[0]) or command_parts[0]
+    cli_model = GEMINI_MODEL_CLI_IDS.get(model, model)
 
     prompt_text = prompt
     if trailing_args:
@@ -258,7 +259,7 @@ def run_gemini_prompt(
     command = [
         executable,
         *command_parts[1:],
-        *(["--model", model] if model else []),
+        *(["--model", cli_model] if cli_model else []),
         "--dangerously-skip-permissions",
         "-p",
         prompt_text,
@@ -417,10 +418,10 @@ def clean_model_name(value: str | None) -> str:
     if value is None:
         return ""
     model = value.strip()
-    # Older PWA settings can still send the retired Flash 3.5 model names.
-    for effort in ("Low", "Medium", "High"):
-        if model == f"Gemini 3.5 Flash ({effort})":
-            return f"Gemini 3.8 Flash ({effort})"
+    # Saved model preferences and offline drafts can still name a retired Flash model.
+    legacy_flash = re.fullmatch(r"Gemini 3\.[58] Flash \((Low|Medium|High)\)", model)
+    if legacy_flash:
+        return f"Gemini 4 Hydrogen ({legacy_flash[1]})"
     return model
 
 

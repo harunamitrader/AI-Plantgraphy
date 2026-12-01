@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ai-plantgraphy-pages-v19';
+const CACHE_NAME = 'ai-plantgraphy-pages-v20';
 const CORE_ASSET_PATHS = [
   '',
   'index.html',
@@ -66,7 +66,7 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     (async () => {
       const fallbackUrl = fallbackUrlFor(event.request);
-      if (fallbackUrl) {
+      if (fallbackUrl && fallbackUrl !== rooted('settings.html')) {
         const cachedPage = await caches.match(fallbackUrl);
         if (cachedPage) {
           event.waitUntil(refreshPageCache(fallbackUrl));

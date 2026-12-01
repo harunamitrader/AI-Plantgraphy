@@ -45,13 +45,13 @@
             <input id="settingsApiKey" type="password" autocomplete="off" placeholder="change-me">
 
             <label for="settingsGeminiModel">Antigravityモデル</label>
-            <select id="settingsGeminiModel">
-              <option value="">接続先から読込後に選べます</option>
+            <select id="settingsGeminiModel" disabled>
+              <option value="">接続先PCを確認すると選べます</option>
             </select>
 
             <button id="saveBrowserSettingsBtn" class="btn btn-primary" type="button">この端末に保存</button>
             <button id="checkBootstrapBtn" class="btn" type="button">接続先を確認</button>
-            <p id="browserSettingsStatus" class="action-status"></p>
+            <p id="browserSettingsStatus" class="action-status" role="status"></p>
 
             <div class="check-grid">
               <div><span>現在の送信先</span><strong id="currentApiBase">未設定</strong></div>
@@ -106,7 +106,7 @@
     <script src="./static/offline-drafts.js?v=pages-v19" defer></script>
     <script src="./static/app.js?v=pages-v19" defer></script>
     <script>
-      window.addEventListener('load', async () => {
+      window.addEventListener('DOMContentLoaded', () => {
         const appConfig = window.AIPlantgraphyApp;
         const settingsApiBaseUrl = document.getElementById('settingsApiBaseUrl');
         const settingsApiKey = document.getElementById('settingsApiKey');
@@ -121,8 +121,14 @@
         settingsApiKey.value = appConfig.getStoredPassword();
         currentApiBase.textContent = storedApiBase || '未設定';
 
+        let modelsBaseUrl = null;
+        let bootstrapRequest = 0;
         if (window.AIPlantgraphyDrafts) {
-          localDraftCount.textContent = `${await window.AIPlantgraphyDrafts.countDrafts()} 件`;
+          window.AIPlantgraphyDrafts.countDrafts().then((count) => {
+            localDraftCount.textContent = `${count} 件`;
+          }).catch(() => {
+            localDraftCount.textContent = '取得できません';
+          });
         }
 
         function setStatus(message, isError = false, isSuccess = false) {
@@ -153,55 +159,82 @@
           });
         }
 
-        function renderGeminiModels(choices, selectedValue) {
-          settingsGeminiModel.innerHTML = '';
-          const empty = document.createElement('option');
-          empty.value = '';
-          empty.textContent = '接続先PCの既定';
-          settingsGeminiModel.appendChild(empty);
-          (choices || []).forEach((choice) => {
-            const option = document.createElement('option');
-            option.value = choice.value;
-            option.textContent = choice.label;
-            if ((selectedValue && choice.value === selectedValue) || (!selectedValue && choice.value === appConfig.getStoredGeminiModel())) {
-              option.selected = true;
+        function updateModelAvailability() {
+          settingsGeminiModel.disabled = modelsBaseUrl !== appConfig.normalizeApiBaseUrl(settingsApiBaseUrl.value)
+            || settingsGeminiModel.options.length < 2;
+        }
+
+        function renderGeminiModels(choices, defaultModel, baseUrl) {
+          function availableModel(value) {
+            if (choices.some((choice) => choice.value === value)) {
+              return value;
             }
-            settingsGeminiModel.appendChild(option);
-          });
+            const hydrogen = value.replace(/^Gemini 3\.[58] Flash (\((?:Low|Medium|High)\))$/, 'Gemini 4 Hydrogen $1');
+            return choices.some((choice) => choice.value === hydrogen) ? hydrogen : '';
+          }
+
+          const storedModel = appConfig.getStoredGeminiModel();
+          const selectedModel = modelsBaseUrl === baseUrl ? settingsGeminiModel.value : storedModel;
+          const defaultLabel = choices.find((choice) => choice.value === defaultModel)?.label || defaultModel;
+          settingsGeminiModel.replaceChildren(new Option(defaultLabel ? `PCの既定（${defaultLabel}）` : 'PCの既定', ''));
+          choices.forEach((choice) => settingsGeminiModel.add(new Option(choice.label, choice.value)));
+          settingsGeminiModel.value = availableModel(selectedModel);
+          modelsBaseUrl = baseUrl;
+          updateModelAvailability();
+
+          const supportedStoredModel = availableModel(storedModel);
+          if (choices.length && supportedStoredModel !== storedModel) {
+            appConfig.setStoredGeminiModel(supportedStoredModel);
+          }
         }
 
-        async function loadBootstrap() {
-          const bootstrap = await appConfig.fetchBootstrap();
-          currentServerName.textContent = bootstrap.server_name || '不明';
-          renderLocationLabels(bootstrap.location_labels || []);
-          renderGeminiModels(bootstrap.gemini_model_choices || [], bootstrap.gemini_model || '');
-          return bootstrap;
-        }
-
-        document.getElementById('saveBrowserSettingsBtn').addEventListener('click', () => {
-          const normalizedApiBase = appConfig.setApiBaseUrl(settingsApiBaseUrl.value);
-          appConfig.setStoredPassword(settingsApiKey.value.trim());
-          appConfig.setStoredGeminiModel(settingsGeminiModel.value);
-          currentApiBase.textContent = normalizedApiBase || '未設定';
-          setStatus('この端末に保存しました。', false, true);
-        });
-
-        document.getElementById('checkBootstrapBtn').addEventListener('click', async () => {
-          const normalizedApiBase = appConfig.setApiBaseUrl(settingsApiBaseUrl.value);
-          currentApiBase.textContent = normalizedApiBase || '未設定';
-          if (!appConfig.hasConfiguredApiBaseUrl()) {
+        async function checkConnection() {
+          const baseUrl = appConfig.getStoredApiBaseUrl();
+          const request = ++bootstrapRequest;
+          if (!baseUrl) {
             currentServerName.textContent = '未設定';
             setStatus('接続先URLを入力してください。', true);
             return;
           }
           setStatus('接続先を確認しています...');
+          const isCurrentRequest = () => request === bootstrapRequest && baseUrl === appConfig.getStoredApiBaseUrl();
           try {
-            const bootstrap = await loadBootstrap();
+            const bootstrap = await appConfig.fetchBootstrap();
+            if (!isCurrentRequest()) {
+              return;
+            }
+            currentServerName.textContent = bootstrap.server_name || '不明';
+            renderLocationLabels(bootstrap.location_labels || []);
+            renderGeminiModels(bootstrap.gemini_model_choices || [], bootstrap.gemini_model, baseUrl);
             setStatus(`接続先を確認しました: ${bootstrap.server_name || '不明'}`, false, true);
           } catch (error) {
-            currentServerName.textContent = '接続失敗';
-            setStatus(`接続確認に失敗しました: ${error.message}`, true);
+            if (isCurrentRequest()) {
+              currentServerName.textContent = '接続失敗';
+              setStatus(`接続確認に失敗しました: ${error.message}`, true);
+            }
           }
+        }
+
+        settingsApiBaseUrl.addEventListener('input', updateModelAvailability);
+
+        document.getElementById('saveBrowserSettingsBtn').addEventListener('click', () => {
+          const baseUrl = appConfig.setApiBaseUrl(settingsApiBaseUrl.value);
+          appConfig.setStoredPassword(settingsApiKey.value.trim());
+          updateModelAvailability();
+          if (!settingsGeminiModel.disabled) {
+            appConfig.setStoredGeminiModel(settingsGeminiModel.value);
+          }
+          currentApiBase.textContent = baseUrl || '未設定';
+          setStatus('この端末に保存しました。', false, true);
+          if (baseUrl && modelsBaseUrl !== baseUrl) {
+            checkConnection();
+          }
+        });
+
+        document.getElementById('checkBootstrapBtn').addEventListener('click', () => {
+          const baseUrl = appConfig.setApiBaseUrl(settingsApiBaseUrl.value);
+          currentApiBase.textContent = baseUrl || '未設定';
+          checkConnection();
         });
 
         document.getElementById('exportBtn').addEventListener('click', async () => {
@@ -327,13 +360,8 @@
           }
         });
 
-        if (appConfig.hasConfiguredApiBaseUrl()) {
-          try {
-            await loadBootstrap();
-          } catch (error) {
-            currentServerName.textContent = '接続失敗';
-            setStatus(`アプリ設定を読み込めませんでした: ${error.message}`, true);
-          }
+        if (storedApiBase) {
+          checkConnection();
         }
       });
     </script>
